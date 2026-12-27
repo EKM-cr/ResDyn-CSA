@@ -1,0 +1,133 @@
+{
+  "runs": [
+    {
+      "variant": "resdyn_csa",
+      "m": 4,
+      "topk": 24,
+      "seed": 42,
+      "lag_seed": 0.15,
+      "init_std": null,
+      "params": 730320,
+      "ms_per_step": 73.04,
+      "peak_vram_mb": 509.1,
+      "eval_points": {
+        "1000": {
+          "acc_total": 2.81,
+          "acc_aligned": 2.85,
+          "acc_cross_boundary": 2.78
+        },
+        "2000": {
+          "acc_total": 97.86,
+          "acc_aligned": 96.49,
+          "acc_cross_boundary": 99.24
+        },
+        "3000": {
+          "acc_total": 97.15,
+          "acc_aligned": 95.62,
+          "acc_cross_boundary": 98.68
+        },
+        "4500": {
+          "acc_total": 97.97,
+          "acc_aligned": 97.19,
+          "acc_cross_boundary": 98.75
+        },
+        "6000": {
+          "acc_total": 98.7,
+          "acc_aligned": 97.99,
+          "acc_cross_boundary": 99.41
+        }
+      },
+      "final": {
+        "acc_total": 98.7,
+        "acc_aligned": 97.99,
+        "acc_cross_boundary": 99.41
+      }
+    },
+    {
+      "variant": "resdyn_csa",
+      "m": 4,
+      "topk": 24,
+      "seed": 123,
+      "lag_seed": 0.15,
+      "init_std": null,
+      "params": 730320,
+      "ms_per_step": 72.99,
+      "peak_vram_mb": 511.8,
+      "eval_points": {
+        "1000": {
+          "acc_total": 1.91,
+          "acc_aligned": 1.77,
+          "acc_cross_boundary": 2.05
+        },
+        "2000": {
+          "acc_total": 98.87,
+          "acc_aligned": 99.31,
+          "acc_cross_boundary": 98.44
+        },
+        "3000": {
+          "acc_total": 98.75,
+          "acc_aligned": 98.44,
+          "acc_cross_boundary": 99.06
+        },
+        "4500": {
+          "acc_total": 99.2,
+          "acc_aligned": 98.89,
+          "acc_cross_boundary": 99.51
+        },
+        "6000": {
+          "acc_total": 98.99,
+          "acc_aligned": 98.82,
+          "acc_cross_boundary": 99.17
+        }
+      },
+      "final": {
+        "acc_total": 98.99,
+        "acc_aligned": 98.82,
+        "acc_cross_boundary": 99.17
+      }
+    },
+    {
+      "variant": "resdyn_csa",
+      "m": 4,
+      "topk": 24,
+      "seed": 2026,
+      "lag_seed": 0.15,
+      "init_std": null,
+      "params": 730320,
+      "ms_per_step": 69.19,
+      "peak_vram_mb": 514.5,
+      "eval_points": {
+        "1000": {
+          "acc_total": 5.8,
+          "acc_aligned": 5.9,
+          "acc_cross_boundary": 5.69
+        },
+        "2000": {
+          "acc_total": 97.2,
+          "acc_aligned": 97.26,
+          "acc_cross_boundary": 97.15
+        },
+        "3000": {
+          "acc_total": 96.67,
+          "acc_aligned": 96.35,
+          "acc_cross_boundary": 96.98
+        },
+        "4500": {
+          "acc_total": 98.23,
+          "acc_aligned": 98.12,
+          "acc_cross_boundary": 98.33
+        },
+        "6000": {
+          "acc_total": 98.82,
+          "acc_aligned": 98.68,
+          "acc_cross_boundary": 98.96
+        }
+      },
+      "final": {
+        "acc_total": 98.82,
+        "acc_aligned": 98.68,
+        "acc_cross_boundary": 98.96
+      }
+    }
+  ]
+}

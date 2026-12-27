@@ -1,0 +1,133 @@
+{
+  "s1024_orig_untied_m4_w32": [
+    {
+      "variant": "orig_csa_untied",
+      "m": 4,
+      "topk": 24,
+      "seed": 42,
+      "lag_seed": 0.0,
+      "init_std": null,
+      "params": 776272,
+      "ms_per_step": 156.51,
+      "peak_vram_mb": 493.7,
+      "eval_points": {
+        "1000": {
+          "acc_total": 2.19,
+          "acc_aligned": 2.22,
+          "acc_cross_boundary": 2.15
+        },
+        "2000": {
+          "acc_total": 2.2,
+          "acc_aligned": 2.22,
+          "acc_cross_boundary": 2.19
+        },
+        "3000": {
+          "acc_total": 3.45,
+          "acc_aligned": 3.75,
+          "acc_cross_boundary": 3.16
+        },
+        "4500": {
+          "acc_total": 80.03,
+          "acc_aligned": 83.09,
+          "acc_cross_boundary": 76.98
+        },
+        "6000": {
+          "acc_total": 80.87,
+          "acc_aligned": 85.1,
+          "acc_cross_boundary": 76.63
+        }
+      },
+      "final": {
+        "acc_total": 80.87,
+        "acc_aligned": 85.1,
+        "acc_cross_boundary": 76.63
+      }
+    },
+    {
+      "variant": "orig_csa_untied",
+      "m": 4,
+      "topk": 24,
+      "seed": 123,
+      "lag_seed": 0.0,
+      "init_std": null,
+      "params": 776272,
+      "ms_per_step": 172.74,
+      "peak_vram_mb": 496.8,
+      "eval_points": {
+        "1000": {
+          "acc_total": 1.86,
+          "acc_aligned": 1.77,
+          "acc_cross_boundary": 1.94
+        },
+        "2000": {
+          "acc_total": 3.33,
+          "acc_aligned": 3.06,
+          "acc_cross_boundary": 3.61
+        },
+        "3000": {
+          "acc_total": 79.76,
+          "acc_aligned": 79.44,
+          "acc_cross_boundary": 80.07
+        },
+        "4500": {
+          "acc_total": 97.48,
+          "acc_aligned": 97.43,
+          "acc_cross_boundary": 97.53
+        },
+        "6000": {
+          "acc_total": 98.33,
+          "acc_aligned": 98.26,
+          "acc_cross_boundary": 98.4
+        }
+      },
+      "final": {
+        "acc_total": 98.33,
+        "acc_aligned": 98.26,
+        "acc_cross_boundary": 98.4
+      }
+    },
+    {
+      "variant": "orig_csa_untied",
+      "m": 4,
+      "topk": 24,
+      "seed": 2026,
+      "lag_seed": 0.0,
+      "init_std": null,
+      "params": 776272,
+      "ms_per_step": 158.36,
+      "peak_vram_mb": 499.8,
+      "eval_points": {
+        "1000": {
+          "acc_total": 1.58,
+          "acc_aligned": 1.56,
+          "acc_cross_boundary": 1.6
+        },
+        "2000": {
+          "acc_total": 2.03,
+          "acc_aligned": 1.7,
+          "acc_cross_boundary": 2.36
+        },
+        "3000": {
+          "acc_total": 87.4,
+          "acc_aligned": 89.76,
+          "acc_cross_boundary": 85.03
+        },
+        "4500": {
+          "acc_total": 94.39,
+          "acc_aligned": 95.76,
+          "acc_cross_boundary": 93.02
+        },
+        "6000": {
+          "acc_total": 95.42,
+          "acc_aligned": 96.84,
+          "acc_cross_boundary": 93.99
+        }
+      },
+      "final": {
+        "acc_total": 95.42,
+        "acc_aligned": 96.84,
+        "acc_cross_boundary": 93.99
+      }
+    }
+  ]
+}

@@ -1,0 +1,427 @@
+\ifdefined\XeTeXversion\else\pdfoutput=1\fi
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=0.95in]{geometry}
+\usepackage{amsmath,amssymb,graphicx,booktabs,xcolor,microtype,caption,hyperref}
+\definecolor{ink}{HTML}{172E42}
+\definecolor{sea}{HTML}{006C63}
+\hypersetup{pdftitle={ResDyn-CSA: Improving Recall and Language Modeling at Fixed Training Budgets},pdfauthor={Zhichen Liu},
+colorlinks=true,linkcolor=sea,urlcolor=sea,citecolor=sea}
+\captionsetup{font=small,labelfont=bf,hypcap=false}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\intextsep}{8pt}
+\emergencystretch=2em
+\raggedbottom
+\newcommand{\pmv}[2]{#1\,{\scriptstyle\pm\,#2}}
+\begin{document}
+\begin{center}
+{\LARGE\bfseries\color{ink} ResDyn-CSA: Improving Recall and Language\\[3pt]
+Modeling at Fixed Training Budgets\par}
+\vspace{9pt}
+{\large Zhichen Liu}\\[3pt]
+{\small December 2026}
+\end{center}
+
+\begin{abstract}
+We study whether local context before compression improves exact retrieval and next-token prediction. ResDyn-CSA mixes up to three preceding tokens into each input with a bigram-conditioned residual shift. On variable-lag copying after 4,000 updates, it averages 98.78\% exact match versus 65.64\% for reduced-width DeepSeek-V4 Flash compressed sparse attention (CSA, W128, shared KV) across five paired seeds. The main experiment rotates 16 of 64 head channels. A sensitivity test at 8/64 yields 97.99\% and 1.25\%, respectively. Supplementary models use separate keys and values with active block selection. On associative recall, ResDyn-CSA reaches 97.98\% versus 2.52\% for windowed compressed attention (WCA, W32) at 2,000 updates and 98.84\% versus 91.54\% at 6,000. On Project Gutenberg, ResDyn-CSA and WCA (W64) reverse order as Indexer rotary width changes. Combining the shift with a 64-token window gives the lowest mean perplexity at both settings, 61.95 and 61.56 after 50 million tokens.
+\end{abstract}
+
+\section{Local context before compression}
+At a fixed compression ratio, can local context help a compressed vector retain the information needed for exact retrieval and next-token prediction? DeepSeek-V4 CSA~\cite{v4} uses overlapping compression blocks and a sliding window. We explore a different way to carry information across block boundaries.
+
+In ResDyn-CSA, the current token and its predecessor jointly determine how much context to draw from each of the three preceding positions. We compress each non-overlapping group of four shifted inputs into one vector. A token near the end of one block can thus contribute to the next vector. Each query also reads its current block prefix directly.
+
+\begin{center}
+\includegraphics[width=.98\linewidth]{figures/w128_slots.pdf}
+\captionof{figure}{\textbf{What the query at position 9 can read.} Positions start at zero. Filled squares are individual slots. Each outlined rectangle represents one compressed vector. Ranges mark the input positions compressed together after local mixing.}
+\end{center}
+
+Only the copying experiment compares against reduced-width Flash CSA (W128, shared KV). We use WCA as shorthand for our supplementary baselines with separate K and V projections, overlapping compression blocks and a 32- or 64-token window (W32 or W64). The main comparison matches update counts and varies input mixing, block overlap and local access together.
+
+\newpage
+\section{Attention with shared keys and values}
+\textbf{Common computation.}
+Let $x_t\in\mathbb R^{128}$ be the normalized input at position $t$. The baseline uses $z_t=x_t$. ResDyn-CSA uses the shifted $z_t$ defined below. Both layers project $z_t$ into four queries through a rank-64 bottleneck with RMS normalization. They apply RMS normalization to each head ($\epsilon=10^{-6}$) and form a single normalized vector per memory slot shared across all heads and used as both key and value.
+
+In the main comparison $R_t$ rotates the last 16 of 64 channels at position $t$ (also tested at 8/64 in Appendix~\ref{app:rope}). We use the Flash schedule with base 160,000. Individual slots use their own position and compressed slots their block start. For rotated query $q_t$, visible rotated slots $u_j$ and learned sink logit $b$, the readout is
+\[
+ o_t=R_t^{-1}
+ \frac{\sum_{j\in J_t}\exp(q_t^\top u_j/8)\,u_j}
+ {\exp(b)+\sum_{j\in J_t}\exp(q_t^\top u_j/8)}.
+\]
+The inverse rotation precedes a grouped output projection. Each pair of heads maps to 64 channels, and a final linear map combines the two groups.
+
+\textbf{CSA.}
+Following the Flash prefill implementation~\cite{code}, $J_t$ contains the last 128 positions including $t$, truncated at the sequence start, plus completed compressed blocks. Block $i$ becomes visible at $t=4i+3$. The compressor reads positions $4i$ through $4i+3$ and, for $i>0$, the preceding four positions. The two halves use distinct projections. Let $P_i$ denote these positions. For each channel $d$, softmax-weighted compression over $P_i$ gives the unnormalized value
+\[
+ c_{i,d}=\sum_{j\in P_i}
+ \frac{\exp(g_{i,j,d})}{\sum_{k\in P_i}\exp(g_{i,k,d})}\,v_{i,j,d}.
+\]
+Both $g$ and $v$ are linear projections of $z_j$. The logits $g$ also have a learned offset for the position within the block and the current or previous half. The first block has no previous half.
+
+\textbf{ResDyn-CSA.}
+Inspired by token mixing in recurrent language models~\cite{rwkv}, we use a gate conditioned on two adjacent inputs. For channel $d$ in group $a(d)$,
+\begin{align*}
+ h_t &= \operatorname{SiLU}(W_0x_t+W_1x_{t-1}),\qquad
+ \delta_t=\tanh(Uh_t+b_u)\in\mathbb R^{4\times 8},\\
+ z_{t,d} &= \sum_{\ell=0}^3 (s_{\ell,d}+\delta_{t,\ell,a(d)})\,x_{t-\ell,d}.
+\end{align*}
+We set negative-index inputs to zero. A 16-dimensional hidden layer produces eight groups of dynamic coefficients per lag. The static weights $s$ are per channel. The gate adds a bounded correction without forcing the coefficients to sum to one.
+
+\textbf{Context across a boundary.}
+We designed the shift to let nearby tokens interact across block boundaries. Block $i$ compresses only $z_{4i},\ldots,z_{4i+3}$, yet these four vectors can depend on inputs from $4i-3$ through $4i+3$. Thus a pair near the end of one block can contribute to the next slot. Appendix~\ref{app:slots} tests where a trained model reads such a pair.
+
+Individual slots span $4\lfloor t/4\rfloor$ through $t$. At the last position of a block, its compressed slot and all four individual slots are visible. Both models use the same causal rule for completed blocks.
+
+\textbf{When routing is inactive.}
+A 256-token sequence has at most 64 blocks. The Flash Indexer requests up to 512, so all completed blocks survive any finite ranking. Both models omit the Indexer and its auxiliary loss. This preserves the unquantized readout in exact arithmetic. Our separate-K/V models use active block selection.
+
+\newpage
+\section{Variable-lag copying}
+\textbf{Copy task (W128).} We use random strings to test exact recall~\cite{copy}.
+We sample a prefix of $P$ symbols, a string $A$ of length $L$ and a gap of $Q$ symbols independently and uniformly from an alphabet of 512 symbols. The lengths are independent discrete uniforms on $[0,15]$, $[16,64]$ and $[0,103]$, respectively. Four markers delimit the sequence
+\[
+  \langle\mathrm{bos}\rangle\ \mathrm{prefix}\ \langle\mathrm{start}\rangle\
+ A\ \langle\mathrm{end}\rangle\ \mathrm{gap}\ \langle\mathrm{copy}\rangle\
+ A_1\ldots A_{L-1}.
+\]
+Only copy targets contribute to cross-entropy. The copy marker predicts $A_1$ and each subsequent input supplies the preceding ground-truth symbol. We right-pad to 256 positions. The source-to-query lag is $L+Q+1$, ranging from 17 to 168. A lag of 128 is already outside the one-layer window. Multiple layers can relay information across that boundary.
+
+\textbf{Protocol.}
+Both models use four pre-normalized layers, width 128, a 384-unit SwiGLU and tied embeddings. CSA has 1,053,200 parameters and ResDyn-CSA has 1,007,248. Within each seed we match all common initial parameters and every batch of 16 sequences. We train for 4,000 updates with AdamW and evaluate on the same 4,096 held-out sequences. Exact match requires all $L$ predictions to be correct. Token accuracy is the fraction of correct symbols across all strings.
+
+\begin{center}
+\captionof{table}{\textbf{Held-out accuracy after 4,000 updates, 16/64 rotary channels.} Entries are means and sample standard deviations over five seeds (\%). Paired differences are in percentage points.}
+\smallskip
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Lag & Metric & CSA & ResDyn-CSA & Difference\\
+\midrule
+All & Exact match & $\pmv{65.64}{26.32}$ & $\pmv{98.78}{0.72}$ & $\pmv{+33.14}{26.70}$\\
+$<128$ & Exact match & $\pmv{72.23}{29.12}$ & $\pmv{98.87}{0.61}$ & $\pmv{+26.65}{29.53}$\\
+$\ge128$ & Exact match & $\pmv{32.01}{33.02}$ & $\pmv{98.30}{1.27}$ & $\pmv{+66.29}{32.57}$\\
+\midrule
+All & Token & $\pmv{97.27}{2.30}$ & $\pmv{99.97}{0.02}$ & $\pmv{+2.70}{2.30}$\\
+$<128$ & Token & $\pmv{98.66}{1.55}$ & $\pmv{99.97}{0.02}$ & $\pmv{+1.30}{1.56}$\\
+$\ge128$ & Token & $\pmv{91.87}{8.82}$ & $\pmv{99.96}{0.03}$ & $\pmv{+8.09}{8.80}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{center}
+\includegraphics[width=.96\linewidth]{figures/w128_pairs.pdf}
+\captionof{figure}{\textbf{Each line connects one seed pair.} The right panel uses the 671 strings outside the direct window. These strings are longer on average, so differences between panels also reflect length.}
+\end{center}
+
+The median paired gain in exact match is 17.99 points. Two CSA runs below 50\% raise the mean gain. The best CSA run scores 91.19\% against 98.90\%. With 8/64 rotary channels, mean exact match falls by 64.39 points for CSA and 0.79 for ResDyn-CSA (Appendix~\ref{app:rope}).
+
+\newpage
+\section{Retrieval at matched training steps}
+\textbf{Copying with more updates (W128).}
+In an exploratory extension, we reproduced all ten step-4,000 test counts and continued training at the final learning rate for another 4,000 steps. At 8,000 updates, ResDyn-CSA reached \(99.16\pm0.50\%\) exact match and CSA reached \(78.45\pm17.37\%\). The mean gain narrowed to 20.71 points, with all five pairs favoring ResDyn-CSA.
+
+\begin{center}
+\captionof{table}{\textbf{Copy exact match (\%).} Both budgets use the same 4,096 strings.}
+\smallskip
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{4,000 updates} & \multicolumn{2}{c}{8,000 updates}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Seed & CSA & ResDyn-CSA & CSA & ResDyn-CSA\\
+\midrule
+42 & 91.19 & 98.90 & 96.24 & 99.32 \\
+1337 & 80.98 & 98.97 & 91.60 & 99.27 \\
+2026 & 80.18 & 97.53 & 84.35 & 98.27 \\
+3407 & 29.71 & 99.37 & 58.64 & 99.44 \\
+12345 & 46.14 & 99.12 & 61.40 & 99.49 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Supplementary associative recall (WCA, W32).}
+Each 1,024-token multi-query associative recall (MQAR) example~\cite{mqar} pairs 24 unique bigrams with random values from 50 symbols, then queries every key in random order. Half the keys cross a block boundary. WCA and the separate-K/V variant of ResDyn-CSA each use four layers and select up to 24 completed blocks. We train on batches of eight and evaluate 5,760 queries per checkpoint for each seed (42, 123 and 2026).
+
+\begin{center}
+\includegraphics[width=.98\linewidth]{figures/budget_curves.pdf}
+\captionof{figure}{\textbf{Recall during training.} Bold lines are seed means. Thin lines are individual runs. Left, the shared-KV copy probe scores 3,858 targets at lag $\ge128$ in 512 fresh strings. Right, MQAR uses separate K and V projections and active routing.}
+\end{center}
+
+On the W128 probe at 1,000 updates, token accuracy is 96.76\% for ResDyn-CSA and 13.62\% for CSA. On MQAR at 2,000 updates, each ResDyn-CSA run exceeds 97\% and each WCA run stays below 4\%. At 6,000 updates their means reach \(98.84\pm0.15\%\) and \(91.54\pm9.35\%\).
+
+\textbf{What changes when only local access varies?}
+With shift and compression fixed, prefix access gives higher mean long-distance recall over training than either window. This holds at both Indexer rotary widths (Appendices~\ref{app:window} and~\ref{app:indexrope}).
+
+\newpage
+\section{Language modeling with and without a window}
+\textbf{Separate-K/V experiment.} We train on Project Gutenberg from the Common Pile with GPT-2 tokenization. All models use six layers, width 384, six heads, separate K and V projections and an Indexer selecting up to 32 blocks. Each update uses four 2,048-token sequences. We evaluate on 64 fixed segments from 17 held-out books.
+
+\textbf{Three configurations.}
+WCA (30.23M parameters) uses overlapping blocks and a 64-token window. ResDyn-CSA (29.73M) uses a shift, non-overlapping blocks and prefix access. Shift + W64 (29.73M) changes only local access. Here the Indexer rotates all 32 channels.
+
+\begin{center}
+\captionof{table}{\textbf{Validation perplexity at equal update counts.} Lower is better. Entries are means and sample standard deviations over seeds 42, 1337 and 2026. The last column gives ResDyn-CSA minus WCA within seed, before rounding the means.}
+\smallskip
+\small
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+Updates & WCA (W64) & ResDyn-CSA & Shift + W64 & Difference\\
+\midrule
+1,220 & $\pmv{134.23}{1.82}$ & $\pmv{131.95}{1.41}$ & $\pmv{127.69}{1.37}$ & $\pmv{-2.27}{1.22}$\\
+2,440 & $\pmv{94.06}{0.42}$ & $\pmv{92.79}{0.63}$ & $\pmv{89.74}{1.09}$ & $\pmv{-1.27}{0.98}$\\
+3,660 & $\pmv{77.61}{0.29}$ & $\pmv{76.41}{1.18}$ & $\pmv{73.32}{1.10}$ & $\pmv{-1.20}{0.92}$\\
+4,880 & $\pmv{68.92}{0.47}$ & $\pmv{68.10}{0.78}$ & $\pmv{65.34}{0.21}$ & $\pmv{-0.82}{0.82}$\\
+6,100 & $\pmv{65.16}{0.36}$ & $\pmv{64.54}{0.49}$ & $\pmv{61.94}{0.58}$ & $\pmv{-0.63}{0.84}$\\
+6,104 & $\pmv{65.21}{0.30}$ & $\pmv{64.56}{0.47}$ & $\pmv{61.95}{0.63}$ & $\pmv{-0.66}{0.77}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Follow-up with the window retained.}
+After the seed 42 result for Shift + W64, we ran two more seeds for the same 6,104 updates (50,003,968 tokens). Shift + W64 leads at every checkpoint for every seed and lowers final PPL by \(2.61\pm0.79\) relative to prefix access. With 16/32 Indexer channels rotated, it still leads, but WCA overtakes prefix access on average (Appendix~\ref{app:indexrope}).
+
+\begin{center}
+\captionof{table}{\textbf{Final validation perplexity by seed.} Change is Shift + W64 minus ResDyn-CSA.}\label{tab:seeds}
+\smallskip
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Seed & WCA (W64) & ResDyn-CSA & Shift + W64 & Change\\
+\midrule
+42 & 65.15 & 64.73 & 62.64 & $-2.09$\\
+1337 & 65.54 & 64.02 & 61.81 & $-2.21$\\
+2026 & 64.95 & 64.92 & 61.40 & $-3.52$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Exploratory ablation with fixed compression blocks.}
+For seed 42 we also have both local access patterns without the shift. All four models compress non-overlapping four-token blocks on the main KV path and overlapping blocks in the Indexer. The two shifted cells repeat the corresponding runs above.
+
+\begin{center}
+\captionof{table}{\textbf{Non-overlapping compression, seed 42.} The prefix covers one to four tokens. W64 covers up to 64.}
+\smallskip
+\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Input & Block prefix & W64 & Change with W64\\
+\midrule
+No shift & 69.00 & 65.21 & $-3.79$\\
+Residual shift & 64.73 & 62.64 & $-2.09$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+On seed 42, the shift lowers PPL by 4.27 with prefix access and 2.57 with W64. The unshifted W64 model scores 65.21 without overlap and 65.15 with overlap (WCA).
+
+\newpage
+\section{Implementation and scope}
+
+\textbf{W128 verification.}
+Against Flash prefill~\cite{code} at reduced width (matched weights, float32, direct gather, quantization off), maximum absolute output error was below $3\times10^{-8}$ over three trials. We separately checked outputs and gradients at 11 positions including block and window boundaries.
+
+\textbf{Copy training.}
+Copying uses AdamW $(0.9,0.999)$, weight decay 0.01, gradient norm clipping at 1, BF16 autocast and FP32 compression sums. The learning rate rises to 0.002 in 150 steps then follows a cosine to 0.0001 at step 4,000. Static shift weights start at $(0.85,0.15,0.045,0.015)$. The data seed is the model seed plus $10^6$ and the test seed is 12345. The 8,000-update extension holds that final rate fixed.
+
+\textbf{Supplementary protocols.}
+WCA and the supplementary ResDyn models project and compress keys and values separately. RoPE acts on queries and keys. Values remain unrotated. The main compressor advances by four tokens. After the first block, WCA also compresses the previous four inputs with the current four. The Indexer always compresses overlapping blocks of keys. The shift precedes the query, key, value and Indexer projections, so it can affect local reads as well as compressed memory. Both tasks add the Indexer loss to cross-entropy with coefficient 0.5.
+
+For MQAR we use the default PyTorch embedding initialization with tied input and output weights, a 200-step warmup and cosine decay from 0.002 to 0.0001. The residual shift starts with the same static coefficients as in copying. Figure~3 and Appendix~\ref{app:window} use different W32 models and evaluation streams.
+
+For Gutenberg we initialize the static shift as the identity. AdamW uses $(0.9,0.95)$, weight decay 0.1 on tensors with at least two dimensions and gradient clipping at 1. The learning rate warms up over 300 steps and decays by cosine from 0.0006 to 0.00006. We compute validation PPL by exponentiating the mean cross-entropy over 131,072 targets per run, then average PPL across seeds.
+
+\textbf{Interpretation.}
+We verify pairing for W128 copying and the MQAR window experiment. The original WCA and Gutenberg comparisons match seeds and budgets but lack complete initialization and batch hashes. In separate-K/V models the shift with prefix access favors earlier recall on average, while retaining W64 favors lower perplexity. Both patterns persist when we halve the Indexer's rotary width. We have yet to isolate window width with Flash-style shared KV and inverse output rotation.
+
+\textbf{Code development.} The author used ChatGPT and Gemini to write parts of the code.
+
+\begingroup\small
+\setlength{\parskip}{0pt}
+\begin{thebibliography}{6}
+\raggedright
+\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\bibitem{copy} S.~Jelassi et al. \emph{Repeat After Me: Transformers Are Better than State Space Models at Copying}. ICML, 2024.
+\bibitem{v4} DeepSeek-AI. \emph{DeepSeek-V4: Towards Highly Efficient Million-Token Context Intelligence}. \href{https://arxiv.org/abs/2606.19348}{arXiv:2606.19348}, 2026.
+\bibitem{code} DeepSeek-AI. DeepSeek-V4-Flash, revision \texttt{60d8d70}. \href{https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/blob/60d8d70770c6776ff598c94bb586a859a38244f1/inference/model.py}{Inference model} and \href{https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/blob/60d8d70770c6776ff598c94bb586a859a38244f1/inference/config.json}{configuration}, 2026.
+\bibitem{mqar} S.~Arora et al. \emph{Zoology: Measuring and Improving Recall in Efficient Language Models}. ICLR, 2024.
+\bibitem{rwkv} B.~Peng et al. \emph{Eagle and Finch: RWKV with Matrix-Valued States and Dynamic Recurrence}. COLM, 2024.
+\bibitem{phase} X.~Zhu et al. \emph{Periodic Weak Spots: Phase Sensitivity from Chunked KV-Cache Compression}. \href{https://arxiv.org/abs/2609.36322}{arXiv:2609.36322}, 2026.
+\end{thebibliography}
+\endgroup
+\newpage
+\appendix
+\section{Which slot carries a pair across a block boundary?}\label{app:slots}
+Zhu et al.~\cite{phase} report that retrieval varies with position modulo the compression stride, even for overlapping windows. We ask a narrower question. If a name and its code move across a boundary, can the model still read them from the slot containing their event ID?
+
+\textbf{Two alignments.}
+Each sequence contains four transfer records and eight questions. A verb assigns sender and receiver roles to two people, each with a code. The event ID ends the record. Moving records and questions together by two tokens places the second pair in block $B$ with the ID.
+\begin{center}
+\small
+\setlength{\tabcolsep}{7pt}
+\newcommand{\pairtoken}[1]{\textcolor{sea}{\textbf{#1}}}
+\begin{tabular}{@{}lcccccccc@{}}
+ & \multicolumn{4}{c}{Block $A$} & \multicolumn{4}{c}{Block $B$}\\[-2pt]
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+Offset 0 & Alice & 17 & \pairtoken{Bob} & \pairtoken{42} & SEP & E12 & $\cdots$ & $\cdots$\\
+Offset 2 & $\cdots$ & GIVE & Alice & 17 & \pairtoken{Bob} & \pairtoken{42} & SEP & E12\\
+\end{tabular}
+\end{center}
+At both offsets, the ID is two positions after the second code and three after its owner. The shift at the ID can therefore incorporate both fields before compression.
+
+\textbf{Control and probes.}
+We train four-layer, width-128 models for 10,000 updates on matched batches of 24 sequences of length 256 (seeds 42, 123 and 2026). Both use non-overlapping compression blocks, shared KV and current-block prefix access. The control removes the shift throughout the model. It differs from the overlapping W128 baseline in Section~2.
+
+For each offset and frozen model, we fit linear ridge probes to one first-layer KV slot at a time after undoing its positional rotation (2,048 training and 768 held-out sequences per offset). Given the record location, we score a pair only when both name and code are correct. We also evaluate first questions asking the model for a code by name and ID (290 per offset).
+
+\begin{center}
+\captionof{table}{\textbf{Decoding and retrieval at two offsets.} Means over three seeds (\%). The probes recover the second pair from slot $A$ or $B$, or the event ID from $B$. The final column measures the model's own accuracy.}
+\smallskip
+\small
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Model & Offset & Pair from $A$ & Pair from $B$ & ID from $B$ & By name\\
+\midrule
+No shift & 0 & 17.88 & 0.07 & 100.00 & 20.80\\
+No shift & 2 & 0.12 & 72.32 & 36.24 & 39.77\\
+\addlinespace[2pt]
+ResDyn-CSA & 0 & 0.29 & \textbf{99.92} & 32.53 & 86.55\\
+ResDyn-CSA & 2 & 0.05 & \textbf{99.91} & 30.28 & 86.09\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Does the model use slot $B$?}
+On separate first questions asking for the second person's code by role and ID (192 per offset), we change that code to an unused one. We transplant a single first-layer KV slot from the edited sequence into the original computation. At offset 0, replacing $B$ makes ResDyn-CSA output the new code on 51.91\% of questions, close to editing the input itself (51.56\%). The effect varies by seed (94.27\%, 42.19\%, 19.27\%). Replacing $A$, which contains the code token, yields 0\% in all three runs. At offset 2, replacing $B$ and editing the input both yield 62.85\% on average.
+
+\textbf{Scope.}
+Cross-block context lets the model read the second pair from the same slot under both alignments. Recovering the ID itself remains harder. A unique name can suffice for lookup, and accuracy by role and ID still varies from 50.26\% to 55.77\% (254 first questions per offset). The pair always occurs at the same lags from the ID. A fixed shift could exploit this regularity. We leave variable field spacing, independent query offsets and the other two phases for future work.
+\newpage
+\section{Varying local access with ResDynShift}\label{app:window}
+\textbf{Paired MQAR experiment.}
+We vary only the local mask in the separate-K/V ResDyn model. W0 retains the current block prefix (one to four tokens). W32 and W64 allow up to 32 and 64 tokens including the current one. Each layer shifts its input once before the query, key, value and Indexer projections. Keys and values have separate compression gates. All three models compress non-overlapping four-token blocks on the main path. The Indexer compresses overlapping blocks and selects up to 24. WCA in Figure~3 uses overlapping blocks on both paths and omits the shift.
+
+Each model has four layers of width 128 and 730,320 parameters. For each seed (42, 123, 2026), all three masks start from identical weights. All nine runs use the same 6,000 training batches and the same fixed set of 5,760 evaluation queries. Figure~3 uses fresh MQAR queries at each checkpoint. Here the Indexer rotates all 16 channels.
+
+\textbf{Distance and metric.}
+We count positions from the stored value to the second query symbol. A path using only local attention and the shift can span at most $4(63+3)=264$ positions under W64. We score the 4,929 queries beyond this bound every 250 updates, including step zero. The training average integrates accuracy by the trapezoidal rule and divides by 6,000.
+
+\begin{center}
+\includegraphics[width=.98\linewidth]{figures/mqar_window.pdf}
+\captionof{figure}{\textbf{Long-distance MQAR by initialization.} The first 3,000 updates show when recall rises. On seed 123, W32 rises before W0.}
+\end{center}
+
+\begin{center}
+\captionof{table}{\textbf{Accuracy at lags above 264} (\%, mean and sample SD across three seeds). The average covers all 6,000 updates. Other columns show individual checkpoints.}
+\smallskip
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Access & Training average & 2,000 & 3,000 & 6,000\\
+\midrule
+W0 & $\pmv{74.20}{8.45}$ & $\pmv{67.58}{53.80}$ & $\pmv{98.95}{0.45}$ & $\pmv{99.28}{0.26}$\\
+W32 & $\pmv{64.41}{4.27}$ & $\pmv{39.41}{51.49}$ & $\pmv{98.55}{0.65}$ & $\pmv{98.42}{0.86}$\\
+W64 & $\pmv{64.42}{7.20}$ & $\pmv{34.98}{54.73}$ & $\pmv{98.78}{0.29}$ & $\pmv{98.67}{0.54}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+W0 leads W32 in training average by $\pmv{9.79}{12.64}$ percentage points (two of three seeds) and W64 by $\pmv{9.77}{9.68}$ (all three). Both gaps fall below one point at step 6,000. On the 831 shorter queries (lags 121--264), W0, W32 and W64 average 74.56\%, 64.86\% and 64.75\% over training. The main difference is when recall develops. We see similar gains across both distance ranges, even though no value lies within a single local window. Appendix~\ref{app:indexrope} repeats the comparison with eight of the 16 Indexer channels rotated.
+
+\newpage
+\section{Rotary width and variable-lag copying}\label{app:rope}
+The main experiment rotates 16 of 64 channels per head. DeepSeek-V4 Flash rotates 64 of 512~\cite{code}. Matching that fraction at our head width leaves eight channels, or four rotary pairs. We retrain both models at 8/64, rebuilding the frequency grid and YaRN ramp for the new width. We use the same rotation schedule for queries, memory slots and inverse output rotation. All completed blocks remain visible.
+
+We verify matching hashes for common initial parameters and training batches through both checkpoints for each seed in Table~2. We use the same 4,096 test strings at both widths.
+
+\begin{center}
+\captionof{table}{\textbf{Copy accuracy by rotary width.} Means and sample standard deviations over five seeds (\%). The 16/64 rows repeat the main setting. Exact match requires every symbol to be correct.}\label{tab:copyrope}
+\smallskip
+\small
+\begin{tabular}{@{}rr rrrr@{}}
+\toprule
+& & \multicolumn{2}{c}{Exact match} & \multicolumn{2}{c}{Token accuracy}\\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+Updates & RoPE & CSA & ResDyn-CSA & CSA & ResDyn-CSA\\
+\midrule
+4,000 & 16/64 & $\pmv{65.64}{26.32}$ & $\pmv{98.78}{0.72}$ & $\pmv{97.27}{2.30}$ & $\pmv{99.97}{0.02}$\\
+      & 8/64 & $\pmv{1.25}{2.77}$ & $\pmv{97.99}{2.69}$ & $\pmv{57.16}{28.38}$ & $\pmv{99.95}{0.07}$\\
+\midrule
+8,000 & 16/64 & $\pmv{78.45}{17.37}$ & $\pmv{99.16}{0.50}$ & $\pmv{98.88}{1.14}$ & $\pmv{99.98}{0.01}$\\
+      & 8/64 & $\pmv{9.95}{21.67}$ & $\pmv{98.69}{1.93}$ & $\pmv{69.57}{29.12}$ & $\pmv{99.97}{0.05}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{center}
+\includegraphics[width=.98\linewidth]{figures/rope_sensitivity.pdf}
+\captionof{figure}{\textbf{Sensitivity during training and by seed.} Left, mean token accuracy over all lags on a separate 512-string probe. The two ResDyn-CSA curves nearly coincide. Right, each segment connects the two models' changes for one seed on the 4,096 test strings. A negative drop means improvement.}
+\end{center}
+
+\textbf{Paired changes.} For each model and seed, we subtract the 8/64 score from the 16/64 score. The drop in exact match is larger for CSA in all five pairs at both budgets, by $\pmv{63.60}{30.18}$ points at 4,000 updates and $\pmv{68.03}{36.22}$ at 8,000. Token accuracy gives the same ordering in all five pairs. At 8/64, three CSA runs copy no test string perfectly at step 4,000. By step 8,000, seed 3407 reaches 48.71\% while two runs remain at zero.
+
+\textbf{Scope.} On the 671 strings at lags $\ge128$, seed 12345 reverses the ordering at step 4,000. CSA loses 4.47 points and ResDyn-CSA loses 8.94. The full-test result measures sensitivity to rotary width and frequencies in small heads. Compression stays at four tokens per slot. ResDyn-CSA is near ceiling, and the designs differ in shift, overlap and local access. Isolating these factors and varying the compression ratio remain open.
+
+\newpage
+\section{Indexer rotary width with separate keys and values}\label{app:indexrope}
+We halve rotary width in the Indexer and its compressor, rebuilding frequencies at base 10,000. Main attention keeps 16/32 rotary channels on MQAR and 32/64 on Gutenberg.
+
+\textbf{MQAR.} We match Appendix~\ref{app:window} on weights at initialization, batches and queries for each shifted model. WCA shares only the data. Figure~3 uses a different evaluation stream.
+
+{\centering
+\captionof{table}{\textbf{MQAR at lags above 264.} Mean and sample SD (\%, three seeds, 4,929 queries). Training averages cover steps 0--6,000. Checkpoints use the 8/16 Indexer.}
+\smallskip
+\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+&\multicolumn{2}{c}{Training average}&\multicolumn{3}{c}{Updates, 8/16}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-6}
+Model & 16/16 & 8/16 & 1,500 & 2,000 & 6,000\\
+\midrule
+Shift + W0 & $\pmv{74.20}{8.45}$ & $\pmv{81.23}{3.49}$ & $\pmv{99.75}{0.12}$ & $\pmv{99.79}{0.26}$ & $\pmv{99.93}{0.07}$\\
+Shift + W32 & $\pmv{64.41}{4.27}$ & $\pmv{71.82}{2.14}$ & $\pmv{2.36}{0.31}$ & $\pmv{99.86}{0.06}$ & $\pmv{99.95}{0.08}$\\
+Shift + W64 & $\pmv{64.42}{7.20}$ & $\pmv{76.04}{2.37}$ & $\pmv{66.26}{55.54}$ & $\pmv{99.92}{0.06}$ & $\pmv{99.91}{0.11}$\\
+WCA (W32) & --- & $\pmv{44.27}{1.21}$ & $\pmv{2.39}{0.45}$ & $\pmv{2.08}{0.06}$ & $\pmv{86.68}{9.21}$\\
+\bottomrule
+\end{tabular}
+\par}
+
+At 8/16, W0 leads W32 and W64 in training average by 9.41 and 5.19 points. Both leads hold for all three seeds, though W0 beats W64 by only 0.04 points on seed 123.
+
+\textbf{Longer gaps.} Inserting 1,024 or 3,072 background tokens at position 800 preserves block alignment and all 24 records but changes both distance and distractor count. At each longer length, all nine combinations of mask and seed improve with 8/16.
+
+{\centering
+\captionof{table}{\textbf{Independent MQAR queries after 6,000 updates.} Each cell gives mean accuracy (\%) for $16/16\rightarrow8/16$ over three seeds, with 24,576 queries per length. Training length is 1,024.}
+\smallskip
+\small
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+Length & Shift + W0 & Shift + W32 & Shift + W64\\
+\midrule
+1,024 & $98.78\rightarrow99.93$ & $98.41\rightarrow99.95$ & $97.78\rightarrow99.95$\\
+2,048 & $54.24\rightarrow98.09$ & $48.43\rightarrow98.48$ & $45.98\rightarrow99.21$\\
+4,096 & $11.26\rightarrow68.96$ & $5.11\rightarrow72.41$ & $6.36\rightarrow75.22$\\
+\bottomrule
+\end{tabular}
+\par}
+
+The original 16/16 runs saved counts only. We use step 6,000 of a 12,000-step replay with matching initial weights and batches. Training trajectories differ slightly.
+
+\textbf{Gutenberg.} At 16/32, models share batches within seed. The shifted pair also shares initial weights. Shift + W64 leads at all six checkpoints for each seed, beating W0 by $\pmv{3.55}{1.14}$ PPL at the end. W0 minus WCA changes from $-0.66$ to $\pmv{+0.30}{1.14}$. The original runs lack complete pairing hashes, so we interpret this as a check on ranking across implementations.
+
+{\centering
+\captionof{table}{\textbf{Final validation perplexity.} The 32/32 row repeats Section~5. We compute differences before rounding. Lower is better.}
+\smallskip
+\small
+\begin{tabular}{@{}rlrrr@{}}
+\toprule
+Indexer & Seed & WCA (W64) & Shift + W0 & Shift + W64\\
+\midrule
+16/32 & 42 & 63.84 & 65.43 & 61.65\\
+      & 1337 & 65.13 & 64.52 & 62.20\\
+      & 2026 & 65.46 & 65.40 & 60.84\\
+\midrule
+16/32 & Mean & 64.81 & 65.12 & 61.56\\
+32/32 & Mean & 65.21 & 64.56 & 61.95\\
+\bottomrule
+\end{tabular}
+\par}
+\end{document}

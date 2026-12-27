@@ -1,0 +1,73 @@
+{
+  "nowin_m4_nooverlap": {
+    "name": "nowin_m4_nooverlap",
+    "cfg": {
+      "compress_ratio": 4,
+      "window_size": null,
+      "index_topk": 32,
+      "shift_mode": "none",
+      "shift_k": 4,
+      "overlap": false,
+      "indexer_overlap": true,
+      "lag_seed": 0.0
+    },
+    "seed": 42,
+    "params": 29640804,
+    "non_emb_params": 10342116,
+    "steps": 6104,
+    "peak_vram_mb": 3994.6,
+    "ms_per_step": 227.67,
+    "tok_per_sec": 35981.5,
+    "eval_points": {
+      "1220": {
+        "val_loss": 4.9258,
+        "val_ppl": 137.8,
+        "ppl_0_512": 139.11,
+        "ppl_512_1024": 138.47,
+        "ppl_1024_2048": 136.82
+      },
+      "2440": {
+        "val_loss": 4.5917,
+        "val_ppl": 98.66,
+        "ppl_0_512": 102.29,
+        "ppl_512_1024": 98.05,
+        "ppl_1024_2048": 97.2
+      },
+      "3660": {
+        "val_loss": 4.3981,
+        "val_ppl": 81.3,
+        "ppl_0_512": 85.45,
+        "ppl_512_1024": 80.54,
+        "ppl_1024_2048": 79.67
+      },
+      "4880": {
+        "val_loss": 4.2807,
+        "val_ppl": 72.29,
+        "ppl_0_512": 76.33,
+        "ppl_512_1024": 71.3,
+        "ppl_1024_2048": 70.85
+      },
+      "6100": {
+        "val_loss": 4.2343,
+        "val_ppl": 69.01,
+        "ppl_0_512": 72.91,
+        "ppl_512_1024": 68.04,
+        "ppl_1024_2048": 67.62
+      },
+      "6104": {
+        "val_loss": 4.2341,
+        "val_ppl": 69.0,
+        "ppl_0_512": 72.86,
+        "ppl_512_1024": 68.03,
+        "ppl_1024_2048": 67.62
+      }
+    },
+    "final": {
+      "val_loss": 4.2341,
+      "val_ppl": 69.0,
+      "ppl_0_512": 72.86,
+      "ppl_512_1024": 68.03,
+      "ppl_1024_2048": 67.62
+    }
+  }
+}

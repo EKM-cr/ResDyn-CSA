@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "resdyn-csa"
+version = "0.1.0"
+description = "Window-free Compressed Sparse Attention via Non-Destructive Residual Dynamic Shift and fused Triton kernels."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.4.0",
+]
+
+[project.optional-dependencies]
+triton = ["triton>=3.0.0"]
+
+[tool.setuptools.packages.find]
+include = ["resdyn_csa*"]

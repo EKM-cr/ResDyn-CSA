@@ -1,0 +1,4 @@
+torch>=2.4.0
+# For fused GPU kernels:
+#   Linux:   triton>=3.0.0
+#   Windows: triton-windows>=3.1.0
