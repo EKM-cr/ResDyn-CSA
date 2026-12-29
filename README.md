@@ -4,7 +4,7 @@
 
 Zhichen Liu · December 2026
 
-[Preprint](paper/resdyn_csa_preprint.pdf) · [LaTeX source](paper/main.tex) · [Raw counts](results/w128/) · [Training code](scripts/shared_kv/run_w128.py)
+[Preprint](paper/resdyn_csa_preprint.pdf) · [LaTeX source](paper/main.tex) · [Raw counts](results/w128/) · [Training code](scripts/shared_kv/run_w128.py) · [ResDyn Atlas · 研究手记（中文）](ResDyn-Atlas/README.md)
 
 At a fixed compression ratio, can local context help compressed memory retain the information needed for exact retrieval and next-token prediction? ResDyn-CSA uses a bigram-conditioned gate to mix up to three preceding tokens into each input before compression. It compresses non-overlapping groups of four shifted inputs, so information can cross a block boundary even when the blocks do not overlap. Each query also reads its current block prefix directly. The primary copying experiment uses a reduced-width implementation of the DeepSeek-V4 Flash CSA prefill computation with its 128-token window and overlapping compression.
 
